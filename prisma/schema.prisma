@@ -1,0 +1,138 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")  // Neon uses pooled + direct URLs
+}
+
+// ─── USERS ─────────────────────────────────────────────────
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  name         String?
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  accounts     Account[]
+  transactions Transaction[]
+  rules        Rule[]
+  categories   Category[]
+  corrections  CorrectionHistory[]
+
+  @@map("users")
+}
+
+// ─── ACCOUNTS ──────────────────────────────────────────────
+
+model Account {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  name        String
+  type        String   @default("checking")
+  institution String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@map("accounts")
+}
+
+// ─── TRANSACTIONS ──────────────────────────────────────────
+
+model Transaction {
+  id                   String   @id @default(cuid())
+  userId               String   @map("user_id")
+  accountId            String?  @map("account_id")
+  date                 DateTime @db.Date
+  originalDescription  String   @map("original_description")
+  normalizedMerchant   String   @map("normalized_merchant")
+  memo                 String?
+  amount               Float
+  transactionType      String   @default("debit") @map("transaction_type")
+  categoryId           String?  @map("category_id")
+  subcategory          String?
+  confidenceScore      Float    @default(0) @map("confidence_score")
+  categorizationSource String   @default("uncategorized") @map("categorization_source")
+  categorizationReason String?  @map("categorization_reason")
+  needsReview          Boolean  @default(true) @map("needs_review")
+  reviewedAt           DateTime? @map("reviewed_at")
+  isRecurring          Boolean  @default(false) @map("is_recurring")
+  recurringGroupId     String?  @map("recurring_group_id")
+  dedupeHash           String?  @map("dedupe_hash")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account  Account?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([userId, date(sort: Desc)])
+  @@index([userId, categoryId])
+  @@index([userId, needsReview])
+  @@index([dedupeHash])
+  @@map("transactions")
+}
+
+// ─── CATEGORIES ────────────────────────────────────────────
+
+model Category {
+  id        String    @id @default(cuid())
+  userId    String?   @map("user_id")
+  name      String
+  parentId  String?   @map("parent_id")
+  icon      String?
+  color     String?
+  sortOrder Int       @default(0) @map("sort_order")
+  isSystem  Boolean   @default(false) @map("is_system")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent       Category?     @relation("CategoryTree", fields: [parentId], references: [id])
+  children     Category[]    @relation("CategoryTree")
+  transactions Transaction[]
+  rules        Rule[]        @relation("RuleCategory")
+
+  @@map("categories")
+}
+
+// ─── RULES ─────────────────────────────────────────────────
+
+model Rule {
+  id                  String   @id @default(cuid())
+  userId              String   @map("user_id")
+  merchantMatch       String?  @map("merchant_match")
+  descriptionMatch    String?  @map("description_match")
+  assignedCategoryId  String   @map("assigned_category_id")
+  assignedSubcategory String?  @map("assigned_subcategory")
+  priority            Int      @default(10)
+  isActive            Boolean  @default(true) @map("is_active")
+  matchCount          Int      @default(0) @map("match_count")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedCategory Category @relation("RuleCategory", fields: [assignedCategoryId], references: [id])
+
+  @@map("rules")
+}
+
+// ─── CORRECTION HISTORY (Layer 2 categorization) ───────────
+
+model CorrectionHistory {
+  id                 String   @id @default(cuid())
+  userId             String   @map("user_id")
+  normalizedMerchant String   @map("normalized_merchant")
+  categoryId         String   @map("category_id")
+  subcategory        String?
+  correctionCount    Int      @default(1) @map("correction_count")
+  lastCorrectedAt    DateTime @default(now()) @map("last_corrected_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, normalizedMerchant])
+  @@map("correction_history")
+}
